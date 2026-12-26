@@ -3,72 +3,129 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>AI Desk Box</title>
+  <title>India AI Orchestrator</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, sans-serif; }
     body {
-      margin: 0; height: 100vh; background: #0d0f14; color: #fff;
+      margin: 0; min-height: 100vh; background: #0b0d12; color: #fff;
       display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-      padding: 28px 20px;
+      padding: 16px 14px 22px;
     }
-    .modes { display: flex; gap: 10px; }
+    .top-bar { width: 100%; max-width: 390px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+    .row { width: 100%; display: flex; gap: 8px; }
+    select {
+      flex: 1; padding: 10px 12px; border-radius: 14px; border: 1px solid #2d3340;
+      background: #161a23; color: #fff; font-size: 14px; font-weight: 600;
+    }
+    .icon-btn {
+      padding: 10px 14px; border-radius: 14px; border: 1px solid #2d3340;
+      background: #161a23; color: #fff; font-size: 14px; cursor: pointer;
+    }
+    .modes { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
     .mode-btn {
-      padding: 8px 14px; border-radius: 20px; border: 1px solid #333;
-      background: #181c24; color: #aaa; font-size: 14px; cursor: pointer;
+      padding: 6px 11px; border-radius: 16px; border: 1px solid #2d3340;
+      background: #161a23; color: #9ca3af; font-size: 12px; cursor: pointer;
     }
     .mode-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+    #caregiver-box {
+      display: none; width: 100%; max-width: 390px; background: #161a23;
+      border: 1px solid #2d3340; border-radius: 14px; padding: 12px; margin-top: 6px;
+    }
+    #caregiver-box input {
+      width: 100%; padding: 8px; margin-bottom: 8px; border-radius: 8px;
+      border: 1px solid #374151; background: #0b0d12; color: #fff; font-size: 13px;
+    }
+    .center-area { display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 12px 0; }
     #box-btn {
-      width: 220px; height: 220px; border-radius: 50%; border: none;
+      width: 205px; height: 205px; border-radius: 50%; border: none;
       background: radial-gradient(circle, #2563eb, #1e3a8a);
       color: white; font-size: 20px; font-weight: 700; cursor: pointer;
       box-shadow: 0 0 40px rgba(37, 99, 235, 0.5);
       transition: transform 0.15s, box-shadow 0.2s, background 0.2s;
     }
-    #box-btn.listening {
-      background: radial-gradient(circle, #ef4444, #991b1b);
-      box-shadow: 0 0 60px rgba(239, 68, 68, 0.8);
-      transform: scale(1.06);
+    #box-btn.listening { background: radial-gradient(circle, #ef4444, #991b1b); box-shadow: 0 0 60px rgba(239, 68, 68, 0.8); transform: scale(1.06); }
+    #box-btn.thinking { background: radial-gradient(circle, #a855f7, #581c87); box-shadow: 0 0 50px rgba(168, 85, 247, 0.7); }
+    #box-btn.speaking { background: radial-gradient(circle, #22c55e, #166534); box-shadow: 0 0 55px rgba(34, 197, 94, 0.7); }
+    .cam-btn {
+      padding: 11px 20px; border-radius: 24px; border: 1px solid #374151;
+      background: #1f2937; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
     }
-    #box-btn.thinking {
-      background: radial-gradient(circle, #a855f7, #581c87);
-      box-shadow: 0 0 50px rgba(168, 85, 247, 0.7);
+    #timer-badge { display: none; background: #f59e0b; color: #000; padding: 6px 14px; border-radius: 14px; font-weight: 700; font-size: 14px; }
+    #action-link {
+      display: none; padding: 11px 18px; border-radius: 14px;
+      background: #10b981; color: #052e16; font-weight: 700; text-decoration: none; font-size: 14px;
     }
-    #box-btn.speaking {
-      background: radial-gradient(circle, #22c55e, #166534);
-      box-shadow: 0 0 55px rgba(34, 197, 94, 0.7);
-    }
-    #status { color: #9ca3af; font-size: 15px; text-align: center; min-height: 48px; max-width: 340px; }
-    .hint { color: #52525b; font-size: 12px; margin-top: 8px; }
+    #status { color: #9ca3af; font-size: 14px; text-align: center; min-height: 40px; max-width: 350px; }
+    .hint { color: #52525b; font-size: 11px; margin-top: 4px; text-align: center; }
   </style>
 </head>
 <body>
-  <div class="modes">
-    <button class="mode-btn active" onclick="setMode('study', this)">Study Tutor</button>
-    <button class="mode-btn" onclick="setMode('english', this)">English Coach</button>
-    <button class="mode-btn" onclick="setMode('hinglish', this)">Hinglish</button>
+  <div class="top-bar">
+    <div class="row">
+      <select id="lang-select">
+        <option value="English|en-IN">English (India)</option>
+        <option value="Hindi|hi-IN">हिन्दी (Hindi)</option>
+        <option value="Assamese|as-IN">অসমীয়া (Assamese)</option>
+        <option value="Bengali|bn-IN">বাংলা (Bengali)</option>
+        <option value="Tamil|ta-IN">தமிழ் (Tamil)</option>
+        <option value="Telugu|te-IN">తెలుగు (Telugu)</option>
+        <option value="Marathi|mr-IN">मराठी (Marathi)</option>
+      </select>
+      <button class="icon-btn" onclick="toggleCaregiver()">👨‍👩‍👧 Family</button>
+    </div>
+
+    <div id="caregiver-box">
+      <input id="cg-name" placeholder="User Name (e.g., Maa / Dad)" />
+      <input id="cg-city" placeholder="Home City (e.g., Guwahati)" />
+      <input id="cg-meds" placeholder="Daily Medicines (e.g., BP tablet 8 AM)" />
+      <input id="cg-emerg" placeholder="Emergency Contact Name & Phone" />
+      <button class="cam-btn" style="width:100%" onclick="saveCaregiver()">Save Family Profile</button>
+    </div>
+
+    <div class="modes">
+      <button class="mode-btn active" onclick="setMode('all', this)">All-in-One</button>
+      <button class="mode-btn" onclick="setMode('study', this)">Study / Quiz</button>
+      <button class="mode-btn" onclick="setMode('kids', this)">Kids Safe</button>
+      <button class="mode-btn" onclick="setMode('scam', this)">Scam Shield</button>
+      <button class="mode-btn" onclick="setMode('translator', this)">Translator</button>
+      <button class="mode-btn" onclick="setMode('resume', this)">Resume</button>
+    </div>
   </div>
 
-  <button id="box-btn" onclick="toggleCall()">CALL BOX</button>
+  <div class="center-area">
+    <div id="timer-badge"></div>
+    <button id="box-btn" onclick="toggleCall()">START AI</button>
+    <button class="cam-btn" onclick="document.getElementById('cam-input').click()">📷 Show Photo / Bill / Medicine / Crop</button>
+    <input type="file" id="cam-input" accept="image/*" capture="environment" style="display:none" onchange="handlePhoto(event)" />
+    <a id="action-link" href="#" target="_blank">Open Action</a>
+  </div>
 
-  <div style="text-align:center;">
-    <div id="status">Tap to start a live hands-free session.</div>
-    <div class="hint">Say "stop", "turn off", or "goodbye" to end the call.</div>
+  <div>
+    <div id="status">Tap START AI and speak in your language.</div>
+    <div class="hint">Say: "Distance to Amingaon", "Set 5 min timer", "Play rain sound", "Raju took ₹150 credit", or "Stop".</div>
   </div>
 
   <script>
-    let currentMode = "study";
-    let isCallActive = false;
-    let recognition = null;
-    let wakeLock = null;
+    let currentMode = "all", isCallActive = false, recognition = null, wakeLock = null;
+    let userLat = null, userLon = null, pendingImageB64 = null;
+    let rainCtx = null, rainNode = null, timerInterval = null;
     window.currentUtterance = null;
 
-    const STOP_PHRASES = ["stop", "turn off", "goodbye", "good bye", "bye", "sleep", "band karo", "shut down"];
+    const STOP_PHRASES = ["stop", "turn off", "goodbye", "bye", "sleep", "band karo"];
     const btn = document.getElementById("box-btn");
     const statusEl = document.getElementById("status");
+    const actionLink = document.getElementById("action-link");
+    const timerBadge = document.getElementById("timer-badge");
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    window.speechSynthesis.getVoices();
-    window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(p => { userLat = p.coords.latitude; userLon = p.coords.longitude; }, () => {});
+    }
+
+    function getLang() {
+      const [name, code] = document.getElementById("lang-select").value.split("|");
+      return { name, code };
+    }
 
     function setMode(mode, el) {
       currentMode = mode;
@@ -77,133 +134,150 @@
       fetch("/reset", { method: "POST" });
     }
 
-    function setState(state, label, statusText) {
-      btn.className = state;
-      btn.textContent = label;
-      statusEl.textContent = statusText;
+    function toggleCaregiver() {
+      const box = document.getElementById("caregiver-box");
+      box.style.display = box.style.display === "block" ? "none" : "block";
     }
 
-    async function keepScreenAwake() {
-      if ("wakeLock" in navigator) {
-        try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+    async function saveCaregiver() {
+      await fetch("/caregiver", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_name: document.getElementById("cg-name").value,
+          city: document.getElementById("cg-city").value,
+          medicines: document.getElementById("cg-meds").value,
+          emergency_contact: document.getElementById("cg-emerg").value
+        })
+      });
+      toggleCaregiver();
+      statusEl.textContent = "Family profile saved!";
+    }
+
+    function setState(state, label, text) {
+      btn.className = state; btn.textContent = label; statusEl.textContent = text;
+    }
+
+    // Built-in Bedside Rain Sound (Zero external files)
+    function handleRain(action) {
+      if (action === "on" && !rainCtx) {
+        rainCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const bufferSize = 2 * rainCtx.sampleRate, buffer = rainCtx.createBuffer(1, bufferSize, rainCtx.sampleRate);
+        const out = buffer.getChannelData(0);
+        let lastOut = 0.0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          out[i] = (lastOut + (0.02 * white)) / 1.02;
+          lastOut = out[i]; out[i] *= 0.25;
+        }
+        rainNode = rainCtx.createBufferSource();
+        rainNode.buffer = buffer; rainNode.loop = true;
+        rainNode.connect(rainCtx.destination); rainNode.start(0);
+      } else if (action === "off" && rainCtx) {
+        rainCtx.close(); rainCtx = null; rainNode = null;
       }
     }
 
-    async function releaseScreen() {
-      if (wakeLock) {
-        try { await wakeLock.release(); wakeLock = null; } catch (e) {}
-      }
+    // Real Countdown Timer (Pomodoro / Cooking / Alarm)
+    function startTimer(mins, label) {
+      clearInterval(timerInterval);
+      let secs = Math.round(mins * 60);
+      timerBadge.style.display = "inline-block";
+      timerInterval = setInterval(() => {
+        const m = Math.floor(secs / 60), s = secs % 60;
+        timerBadge.textContent = `⏱ ${label}: ${m}:${s < 10 ? "0" : ""}${s}`;
+        if (secs-- <= 0) {
+          clearInterval(timerInterval);
+          timerBadge.style.display = "none";
+          speakReply(`Time is up for ${label}!`);
+        }
+      }, 1000);
+    }
+
+    function handlePhoto(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingImageB64 = reader.result;
+        statusEl.textContent = "Photo ready! Analyzing...";
+        sendToServer("Explain what is in this photo in simple words.");
+      };
+      reader.readAsDataURL(file);
     }
 
     function toggleCall() {
-      if (!SpeechRecognition) {
-        statusEl.textContent = "Use Chrome on Android or Desktop for voice.";
-        return;
-      }
+      if (!SpeechRecognition) { statusEl.textContent = "Use Safari on iPhone or Chrome on Android."; return; }
       if (isCallActive) {
-        endCall("Session ended.");
+        isCallActive = false;
+        if (recognition) try { recognition.abort(); } catch (e) {}
+        window.speechSynthesis.cancel();
+        handleRain("off");
+        setState("", "START AI", "Session ended.");
       } else {
         isCallActive = true;
-        keepScreenAwake();
         fetch("/reset", { method: "POST" });
-        const unlock = new SpeechSynthesisUtterance("");
-        window.speechSynthesis.speak(unlock);
-        speakReply("I'm listening. What are we working on?");
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+        speakReply("I am ready. How can I help you?");
       }
-    }
-
-    function endCall(goodbyeText) {
-      isCallActive = false;
-      if (recognition) { try { recognition.abort(); } catch (e) {} }
-      window.speechSynthesis.cancel();
-      releaseScreen();
-      setState("", "CALL BOX", goodbyeText);
     }
 
     function startListening() {
       if (!isCallActive) return;
-
+      const { code } = getLang();
       recognition = new SpeechRecognition();
-      recognition.lang = currentMode === "hinglish" ? "en-IN" : "en-US";
-      recognition.interimResults = false;
-
-      recognition.onstart = () => {
-        if (isCallActive) setState("listening", "LISTENING...", "Speak anytime... (Tap to hang up)");
-      };
-
-      recognition.onresult = async (event) => {
-        const spokenText = event.results[0][0].transcript.trim();
-        const lower = spokenText.toLowerCase();
-
-        try { recognition.stop(); } catch (e) {}
-
-        if (STOP_PHRASES.some(phrase => lower === phrase || lower.includes(phrase))) {
-          isCallActive = false;
-          releaseScreen();
-          setState("speaking", "ENDING...", "Going to sleep.");
-          speakReply("Okay, going to sleep.", true);
-          return;
+      recognition.lang = code; recognition.interimResults = false;
+      recognition.onstart = () => { if (isCallActive) setState("listening", "LISTENING...", "Speak now... (Tap to stop)"); };
+      recognition.onresult = async (e) => {
+        const text = e.results[0][0].transcript.trim();
+        try { recognition.stop(); } catch (err) {}
+        if (STOP_PHRASES.some(p => text.toLowerCase().includes(p))) {
+          isCallActive = false; handleRain("off"); speakReply("Okay, goodbye.", true); return;
         }
-
-        setState("thinking", "THINKING...", `You: "${spokenText}"`);
-        try {
-          const res = await fetch("/ask", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: spokenText, mode: currentMode })
-          });
-          const data = await res.json();
-          if (isCallActive) {
-            setTimeout(() => speakReply(data.reply), 300);
-          }
-        } catch (err) {
-          if (isCallActive) setTimeout(startListening, 1000);
-        }
+        await sendToServer(text);
       };
-
-      recognition.onerror = (event) => {
-        if (!isCallActive) return;
-        setTimeout(startListening, event.error === "no-speech" ? 300 : 1000);
-      };
-
-      recognition.onend = () => {
-        if (isCallActive && btn.className === "listening") {
-          setTimeout(startListening, 300);
-        }
-      };
-
+      recognition.onerror = () => { if (isCallActive) setTimeout(startListening, 600); };
+      recognition.onend = () => { if (isCallActive && btn.className === "listening") setTimeout(startListening, 400); };
       try { recognition.start(); } catch (e) {}
+    }
+
+    async function sendToServer(text) {
+      const { name } = getLang();
+      setState("thinking", "THINKING...", `You: "${text}"`);
+      actionLink.style.display = "none";
+      try {
+        const res = await fetch("/ask", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, mode: currentMode, language: name, lat: userLat, lon: userLon, image_b64: pendingImageB64 })
+        });
+        pendingImageB64 = null;
+        const data = await res.json();
+        if (data.action_url) {
+          actionLink.textContent = "👉 " + data.action_label;
+          actionLink.href = data.action_url;
+          actionLink.style.display = "inline-block";
+        }
+        if (data.timer_mins) startTimer(data.timer_mins, data.timer_label || "Timer");
+        if (data.rain_sound) handleRain(data.rain_sound);
+        speakReply(data.reply);
+      } catch (err) {
+        setState("", "START AI", "Connection error.");
+      }
     }
 
     function speakReply(text, isGoodbye = false) {
       window.speechSynthesis.cancel();
       if (!isGoodbye) setState("speaking", "SPEAKING", text);
-
+      const { code } = getLang();
       setTimeout(() => {
-        const utterance = new SpeechSynthesisUtterance(text);
-        window.currentUtterance = utterance;
-
-        const voices = window.speechSynthesis.getVoices();
-        const preferred = voices.find(v => v.lang.includes("en-IN")) || voices.find(v => v.lang.startsWith("en"));
-        if (preferred) utterance.voice = preferred;
-
-        utterance.rate = 1.02;
-        utterance.volume = 1.0;
-
-        utterance.onend = () => {
-          if (isGoodbye) {
-            setState("", "CALL BOX", "Tap to start a live hands-free session.");
-          } else if (isCallActive) {
-            setTimeout(startListening, 400);
-          }
+        const u = new SpeechSynthesisUtterance(text);
+        window.currentUtterance = u; u.lang = code; u.rate = 1.02;
+        u.onend = () => {
+          if (isGoodbye) setState("", "START AI", "Tap START AI and speak.");
+          else if (isCallActive) setTimeout(startListening, 400);
         };
-
-        utterance.onerror = () => {
-          if (isCallActive && !isGoodbye) setTimeout(startListening, 500);
-        };
-
+        u.onerror = () => { if (isCallActive && !isGoodbye) setTimeout(startListening, 500); };
         window.speechSynthesis.resume();
-        window.speechSynthesis.speak(utterance);
+        window.speechSynthesis.speak(u);
       }, 100);
     }
   </script>
