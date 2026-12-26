@@ -2,6 +2,7 @@ import base64
 import sqlite3
 import urllib.parse
 import requests
+import edge_tts
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -11,7 +12,16 @@ from google.genai import Client, types
 app = FastAPI()
 client = Client()
 
-# --- 1. DATABASE (Khata, Notes, Reminders, Caregiver Profile) ---
+VOICE_MAP = {
+    "English": "en-IN-NeerjaNeural",
+    "Hindi": "hi-IN-SwaraNeural",
+    "Assamese": "bn-IN-TanishaaNeural",  # Shares script & reads Assamese clearly
+    "Bengali": "bn-IN-TanishaaNeural",
+    "Tamil": "ta-IN-PallaviNeural",
+    "Telugu": "te-IN-ShrutiNeural",
+    "Marathi": "mr-IN-AarohiNeural",
+}
+
 def init_db():
     conn = sqlite3.connect("orchestrator.db")
     conn.execute("CREATE TABLE IF NOT EXISTS khata (id INTEGER PRIMARY KEY, person TEXT, amount REAL, entry_type TEXT, note TEXT)")
@@ -23,12 +33,10 @@ def init_db():
 
 init_db()
 
-# Per-request state
 current_gps = {"lat": None, "lon": None}
 client_effects = {"action_label": None, "action_url": None, "timer_mins": None, "timer_label": None, "rain_sound": None}
 chat_history = []
 
-# --- 2. AUTOMATIC ORCHESTRATOR TOOLS ---
 def get_live_weather(city: str = "") -> str:
     """Gets real-time weather temperature and wind. Uses GPS if city is empty."""
     try:
@@ -45,7 +53,7 @@ def get_live_weather(city: str = "") -> str:
         return f"Weather error: {e}"
 
 def get_road_distance(destination: str) -> str:
-    """Calculates real road distance in km and drive time from user GPS to destination (e.g., Amingaon)."""
+    """Calculates real road distance in km and drive time from user GPS to destination."""
     try:
         lat, lon = current_gps["lat"], current_gps["lon"]
         if lat is None or lon is None:
@@ -66,7 +74,7 @@ def get_road_distance(destination: str) -> str:
         return f"Distance error: {e}"
 
 def record_khata(person: str, amount: float, entry_type: str, note: str = "") -> str:
-    """Saves a Voice Khata entry. entry_type must be 'income', 'expense', or 'credit_given'."""
+    """Saves a Voice Khata entry. entry_type: 'income', 'expense', or 'credit_given'."""
     conn = sqlite3.connect("orchestrator.db")
     conn.execute("INSERT INTO khata (person, amount, entry_type, note) VALUES (?, ?, ?, ?)", (person, amount, entry_type, note))
     conn.commit()
@@ -86,7 +94,7 @@ def get_khata_summary() -> str:
     return f"Income: ₹{inc}, Expenses: ₹{exp}, Pending Credit: ₹{cred}."
 
 def save_voice_note(content: str) -> str:
-    """Saves a quick voice note for the user."""
+    """Saves a quick voice note."""
     conn = sqlite3.connect("orchestrator.db")
     conn.execute("INSERT INTO notes (content) VALUES (?)", (content,))
     conn.commit()
@@ -94,14 +102,14 @@ def save_voice_note(content: str) -> str:
     return f"Saved note: {content}"
 
 def get_voice_notes() -> str:
-    """Reads back the user's saved voice notes."""
+    """Reads back saved voice notes."""
     conn = sqlite3.connect("orchestrator.db")
     rows = conn.execute("SELECT content FROM notes ORDER BY id DESC LIMIT 5").fetchall()
     conn.close()
     return "Your notes: " + "; ".join([r[0] for r in rows]) if rows else "No saved notes."
 
 def save_reminder(task: str, time_str: str) -> str:
-    """Saves a daily medicine or routine reminder (e.g., 'BP tablet' at '8 PM')."""
+    """Saves a daily medicine or routine reminder."""
     conn = sqlite3.connect("orchestrator.db")
     conn.execute("INSERT INTO reminders (task, time_str) VALUES (?, ?)", (task, time_str))
     conn.commit()
@@ -109,14 +117,14 @@ def save_reminder(task: str, time_str: str) -> str:
     return f"Reminder saved: {task} at {time_str}."
 
 def get_reminders() -> str:
-    """Lists all saved medicine and routine reminders."""
+    """Lists all saved reminders."""
     conn = sqlite3.connect("orchestrator.db")
     rows = conn.execute("SELECT task, time_str FROM reminders ORDER BY id DESC LIMIT 10").fetchall()
     conn.close()
     return "Reminders: " + "; ".join([f"{r[0]} at {r[1]}" for r in rows]) if rows else "No reminders set."
 
 def set_timer(minutes: float, label: str = "Timer") -> str:
-    """Sets a live countdown timer on the user's phone for Pomodoro study, cooking, or alarms."""
+    """Sets a live countdown timer on the user's phone."""
     client_effects["timer_mins"] = minutes
     client_effects["timer_label"] = label
     return f"Started a {minutes}-minute timer for {label}."
@@ -127,7 +135,7 @@ def control_rain_sound(action: str) -> str:
     return f"Rain sleep sound turned {action}."
 
 def launch_action(action_type: str, details: str) -> str:
-    """Creates a 1-tap button on screen. action_type: 'train_ticket', 'bus_ticket', 'whatsapp', 'nearby_hospital', 'local_jobs', 'gov_scheme'."""
+    """Creates a 1-tap button. action_type: 'train_ticket', 'bus_ticket', 'whatsapp', 'nearby_hospital', 'local_jobs', 'gov_scheme'."""
     q = urllib.parse.quote(details)
     links = {
         "train_ticket": (f"Book Train: {details}", "https://www.irctc.co.in/nget/train-search"),
@@ -142,7 +150,6 @@ def launch_action(action_type: str, details: str) -> str:
     client_effects["action_url"] = url
     return f"Action button '{label}' is ready on screen."
 
-# --- 3. API ROUTES ---
 class QueryModel(BaseModel):
     text: str
     mode: str = "all"
@@ -176,42 +183,49 @@ def save_caregiver(profile: CaregiverModel):
     conn.close()
     return {"status": "saved"}
 
+async def make_audio_b64(text: str, language: str) -> Optional[str]:
+    try:
+        voice = VOICE_MAP.get(language, "en-IN-NeerjaNeural")
+        comm = edge_tts.Communicate(text, voice)
+        audio_bytes = bytearray()
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                audio_bytes.extend(chunk["data"])
+        return base64.b64encode(bytes(audio_bytes)).decode("utf-8")
+    except Exception as e:
+        print("TTS ERROR:", e)
+        return None
+
 @app.post("/ask")
-def ask_ai(q: QueryModel):
+async def ask_ai(q: QueryModel):
     try:
         current_gps["lat"], current_gps["lon"] = q.lat, q.lon
         for k in client_effects:
             client_effects[k] = None
 
-        # Load Caregiver Profile if set
         conn = sqlite3.connect("orchestrator.db")
         cg = conn.execute("SELECT user_name, city, emergency_contact, medicines FROM caregiver LIMIT 1").fetchone()
         conn.close()
         cg_context = f"User Profile: Name={cg[0]}, City={cg[1]}, Emergency={cg[2]}, Medicines={cg[3]}. " if cg else ""
 
         modes = {
-            "all": (
-                "You are an All-in-One India Voice AI Orchestrator. You help with live weather, GPS road distance, "
-                "Voice Khata, voice notes, medicine reminders, Pomodoro/cooking timers, bedside rain sounds, "
-                "ticket/WhatsApp/hospital/job links, gov schemes (Ayushman Bharat, PM-KISAN), bank SMS/EMI explanations, "
-                "civic complaints, farming/crop advice, recipes, and reading photos of bills, prescriptions, or forms."
-            ),
-            "study": "You are a distraction-free Study Tutor, Oral Quiz Master, and Spoken English/Viva Coach. Quiz the user, explain concepts simply, or fix their English gently.",
-            "kids": "You are a safe, screen-free Kids Companion. Tell fun bedtime stories, answer curious questions simply, and explain homework concepts without giving away cheat answers.",
-            "scam": "You are an India Scam & Fraud Shield. Check messages or screenshots for UPI, KYC, OTP, or lottery scams. Say SAFE or SCAM first, then explain why simply.",
-            "translator": f"You are a live two-way translator. Translate directly into {q.language} (or English if they spoke {q.language}). Speak ONLY the translation.",
-            "resume": "You are a Voice-to-Resume helper. Ask 1 short question at a time (Name, Role, Experience, City, Phone) and read out a clean summary when done.",
+            "all": "You are an All-in-One India Voice AI Orchestrator for weather, GPS distance, Voice Khata, notes, reminders, timers, rain sounds, tickets, WhatsApp, hospitals, gov schemes, bank SMS, complaints, farming, recipes, and reading photos.",
+            "study": "You are a distraction-free Study Tutor, Oral Quiz Master, and Spoken English Coach.",
+            "kids": "You are a safe Kids Companion for bedtime stories and homework explanations.",
+            "scam": "You are an India Scam Shield. Say SAFE or SCAM first, then explain why simply.",
+            "translator": f"Translate directly into {q.language} (or English if they spoke {q.language}). Speak ONLY the translation.",
+            "resume": "You are a Voice-to-Resume helper. Ask 1 short question at a time and summarize at the end.",
         }
 
         system_prompt = (
             f"{cg_context}{modes.get(q.mode, modes['all'])} "
-            f"ALWAYS reply in {q.language} (natural spoken style, code-mixing is fine). "
-            "Keep replies under 3 short spoken sentences unless reading a document or story. "
-            "NEVER use markdown, asterisks, or bullet points."
+            f"CRITICAL RULE: You MUST write your entire reply strictly in {q.language} using its native script "
+            "(unless English is selected). Even if the user spoke in English or mixed words, reply ONLY in "
+            f"{q.language}. Keep replies under 3 short spoken sentences. NEVER use markdown, asterisks, or bullet points."
         )
 
         chat_history.append(f"User: {q.text}")
-        contents = ["\n".join(chat_history[-12:])]
+        contents = ["\n".join(chat_history[-10:])]
         if q.image_b64:
             img_bytes = base64.b64decode(q.image_b64.split(",")[-1])
             contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
@@ -233,7 +247,8 @@ def ask_ai(q: QueryModel):
 
         reply = (response.text or "Done.").strip()
         chat_history.append(f"AI: {reply}")
-        return {"reply": reply, **client_effects}
+        audio_b64 = await make_audio_b64(reply, q.language)
+        return {"reply": reply, "audio_b64": audio_b64, **client_effects}
     except Exception as e:
         print("ERROR:", e)
-        return {"reply": f"Server error: {e}"}
+        return {"reply": f"Server error: {e}", "audio_b64": None}
