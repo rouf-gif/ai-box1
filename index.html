@@ -62,7 +62,7 @@
 <body>
   <div class="top-bar">
     <div class="row">
-      <select id="lang-select">
+      <select id="lang-select" onchange="fetch('/reset', { method: 'POST' })">
         <option value="English|en-IN">English (India)</option>
         <option value="Hindi|hi-IN">हिन्दी (Hindi)</option>
         <option value="Assamese|as-IN">অসমীয়া (Assamese)</option>
@@ -105,21 +105,26 @@
     <div class="hint">Say: "Distance to Amingaon", "Set 5 min timer", "Play rain sound", "Raju took ₹150 credit", or "Stop".</div>
   </div>
 
+  <audio id="tts-player" playsinline></audio>
+
   <script>
-    let currentMode = "all", isCallActive = false, recognition = null, wakeLock = null;
+    let currentMode = "all", isCallActive = false, recognition = null;
     let userLat = null, userLon = null, pendingImageB64 = null;
     let rainCtx = null, rainNode = null, timerInterval = null;
-    window.currentUtterance = null;
 
     const STOP_PHRASES = ["stop", "turn off", "goodbye", "bye", "sleep", "band karo"];
     const btn = document.getElementById("box-btn");
     const statusEl = document.getElementById("status");
     const actionLink = document.getElementById("action-link");
     const timerBadge = document.getElementById("timer-badge");
+    const player = document.getElementById("tts-player");
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(p => { userLat = p.coords.latitude; userLon = p.coords.longitude; }, () => {});
+      navigator.geolocation.getCurrentPosition(p => {
+        userLat = p.coords.latitude;
+        userLon = p.coords.longitude;
+      }, () => {});
     }
 
     function getLang() {
@@ -141,7 +146,8 @@
 
     async function saveCaregiver() {
       await fetch("/caregiver", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           user_name: document.getElementById("cg-name").value,
           city: document.getElementById("cg-city").value,
@@ -154,26 +160,34 @@
     }
 
     function setState(state, label, text) {
-      btn.className = state; btn.textContent = label; statusEl.textContent = text;
+      btn.className = state;
+      btn.textContent = label;
+      statusEl.textContent = text;
     }
 
     // Built-in Bedside Rain Sound (Zero external files)
     function handleRain(action) {
       if (action === "on" && !rainCtx) {
         rainCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const bufferSize = 2 * rainCtx.sampleRate, buffer = rainCtx.createBuffer(1, bufferSize, rainCtx.sampleRate);
+        const bufferSize = 2 * rainCtx.sampleRate;
+        const buffer = rainCtx.createBuffer(1, bufferSize, rainCtx.sampleRate);
         const out = buffer.getChannelData(0);
         let lastOut = 0.0;
         for (let i = 0; i < bufferSize; i++) {
           const white = Math.random() * 2 - 1;
           out[i] = (lastOut + (0.02 * white)) / 1.02;
-          lastOut = out[i]; out[i] *= 0.25;
+          lastOut = out[i];
+          out[i] *= 0.25;
         }
         rainNode = rainCtx.createBufferSource();
-        rainNode.buffer = buffer; rainNode.loop = true;
-        rainNode.connect(rainCtx.destination); rainNode.start(0);
+        rainNode.buffer = buffer;
+        rainNode.loop = true;
+        rainNode.connect(rainCtx.destination);
+        rainNode.start(0);
       } else if (action === "off" && rainCtx) {
-        rainCtx.close(); rainCtx = null; rainNode = null;
+        rainCtx.close();
+        rainCtx = null;
+        rainNode = null;
       }
     }
 
@@ -188,7 +202,10 @@
         if (secs-- <= 0) {
           clearInterval(timerInterval);
           timerBadge.style.display = "none";
-          speakReply(`Time is up for ${label}!`);
+          statusEl.textContent = `Time is up for ${label}!`;
+          try {
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(`Time is up for ${label}`));
+          } catch (e) {}
         }
       }, 1000);
     }
@@ -206,18 +223,23 @@
     }
 
     function toggleCall() {
-      if (!SpeechRecognition) { statusEl.textContent = "Use Safari on iPhone or Chrome on Android."; return; }
+      if (!SpeechRecognition) {
+        statusEl.textContent = "Use Safari on iPhone or Chrome on Android.";
+        return;
+      }
       if (isCallActive) {
         isCallActive = false;
         if (recognition) try { recognition.abort(); } catch (e) {}
-        window.speechSynthesis.cancel();
+        player.pause();
         handleRain("off");
         setState("", "START AI", "Session ended.");
       } else {
         isCallActive = true;
         fetch("/reset", { method: "POST" });
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-        speakReply("I am ready. How can I help you?");
+        // Unlock iPhone Safari audio inside the direct tap
+        player.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+        player.play().catch(() => {});
+        startListening();
       }
     }
 
@@ -225,18 +247,34 @@
       if (!isCallActive) return;
       const { code } = getLang();
       recognition = new SpeechRecognition();
-      recognition.lang = code; recognition.interimResults = false;
-      recognition.onstart = () => { if (isCallActive) setState("listening", "LISTENING...", "Speak now... (Tap to stop)"); };
+      // iOS Safari doesn't support as-IN for mic; fall back to bn-IN so mic never crashes
+      recognition.lang = code === "as-IN" ? "bn-IN" : code;
+      recognition.interimResults = false;
+
+      recognition.onstart = () => {
+        if (isCallActive) setState("listening", "LISTENING...", "Speak now... (Tap to stop)");
+      };
+
       recognition.onresult = async (e) => {
         const text = e.results[0][0].transcript.trim();
         try { recognition.stop(); } catch (err) {}
         if (STOP_PHRASES.some(p => text.toLowerCase().includes(p))) {
-          isCallActive = false; handleRain("off"); speakReply("Okay, goodbye.", true); return;
+          isCallActive = false;
+          handleRain("off");
+          setState("", "START AI", "Session ended.");
+          return;
         }
         await sendToServer(text);
       };
-      recognition.onerror = () => { if (isCallActive) setTimeout(startListening, 600); };
-      recognition.onend = () => { if (isCallActive && btn.className === "listening") setTimeout(startListening, 400); };
+
+      recognition.onerror = () => {
+        if (isCallActive) setTimeout(startListening, 600);
+      };
+
+      recognition.onend = () => {
+        if (isCallActive && btn.className === "listening") setTimeout(startListening, 400);
+      };
+
       try { recognition.start(); } catch (e) {}
     }
 
@@ -244,13 +282,23 @@
       const { name } = getLang();
       setState("thinking", "THINKING...", `You: "${text}"`);
       actionLink.style.display = "none";
+
       try {
         const res = await fetch("/ask", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, mode: currentMode, language: name, lat: userLat, lon: userLon, image_b64: pendingImageB64 })
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            mode: currentMode,
+            language: name,
+            lat: userLat,
+            lon: userLon,
+            image_b64: pendingImageB64
+          })
         });
         pendingImageB64 = null;
         const data = await res.json();
+
         if (data.action_url) {
           actionLink.textContent = "👉 " + data.action_label;
           actionLink.href = data.action_url;
@@ -258,27 +306,23 @@
         }
         if (data.timer_mins) startTimer(data.timer_mins, data.timer_label || "Timer");
         if (data.rain_sound) handleRain(data.rain_sound);
-        speakReply(data.reply);
+
+        playServerAudio(data.reply, data.audio_b64);
       } catch (err) {
         setState("", "START AI", "Connection error.");
       }
     }
 
-    function speakReply(text, isGoodbye = false) {
-      window.speechSynthesis.cancel();
-      if (!isGoodbye) setState("speaking", "SPEAKING", text);
-      const { code } = getLang();
-      setTimeout(() => {
-        const u = new SpeechSynthesisUtterance(text);
-        window.currentUtterance = u; u.lang = code; u.rate = 1.02;
-        u.onend = () => {
-          if (isGoodbye) setState("", "START AI", "Tap START AI and speak.");
-          else if (isCallActive) setTimeout(startListening, 400);
-        };
-        u.onerror = () => { if (isCallActive && !isGoodbye) setTimeout(startListening, 500); };
-        window.speechSynthesis.resume();
-        window.speechSynthesis.speak(u);
-      }, 100);
+    function playServerAudio(text, audioB64) {
+      setState("speaking", "SPEAKING", text);
+      if (audioB64) {
+        player.src = "data:audio/mp3;base64," + audioB64;
+        player.onended = () => { if (isCallActive) setTimeout(startListening, 350); };
+        player.onerror = () => { if (isCallActive) setTimeout(startListening, 500); };
+        player.play().catch(() => { if (isCallActive) setTimeout(startListening, 500); });
+      } else if (isCallActive) {
+        setTimeout(startListening, 1500);
+      }
     }
   </script>
 </body>
