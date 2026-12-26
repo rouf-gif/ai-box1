@@ -1,16 +1,72 @@
-<script>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>AI Desk Box</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body {
+      margin: 0; height: 100vh; background: #0d0f14; color: #fff;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 28px 20px;
+    }
+    .modes { display: flex; gap: 10px; }
+    .mode-btn {
+      padding: 8px 14px; border-radius: 20px; border: 1px solid #333;
+      background: #181c24; color: #aaa; font-size: 14px; cursor: pointer;
+    }
+    .mode-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+    #box-btn {
+      width: 220px; height: 220px; border-radius: 50%; border: none;
+      background: radial-gradient(circle, #2563eb, #1e3a8a);
+      color: white; font-size: 20px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 0 40px rgba(37, 99, 235, 0.5);
+      transition: transform 0.15s, box-shadow 0.2s, background 0.2s;
+    }
+    #box-btn.listening {
+      background: radial-gradient(circle, #ef4444, #991b1b);
+      box-shadow: 0 0 60px rgba(239, 68, 68, 0.8);
+      transform: scale(1.06);
+    }
+    #box-btn.thinking {
+      background: radial-gradient(circle, #a855f7, #581c87);
+      box-shadow: 0 0 50px rgba(168, 85, 247, 0.7);
+    }
+    #box-btn.speaking {
+      background: radial-gradient(circle, #22c55e, #166534);
+      box-shadow: 0 0 55px rgba(34, 197, 94, 0.7);
+    }
+    #status { color: #9ca3af; font-size: 15px; text-align: center; min-height: 48px; max-width: 340px; }
+    .hint { color: #52525b; font-size: 12px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="modes">
+    <button class="mode-btn active" onclick="setMode('study', this)">Study Tutor</button>
+    <button class="mode-btn" onclick="setMode('english', this)">English Coach</button>
+    <button class="mode-btn" onclick="setMode('hinglish', this)">Hinglish</button>
+  </div>
+
+  <button id="box-btn" onclick="toggleCall()">CALL BOX</button>
+
+  <div style="text-align:center;">
+    <div id="status">Tap to start a live hands-free session.</div>
+    <div class="hint">Say "stop", "turn off", or "goodbye" to end the call.</div>
+  </div>
+
+  <script>
     let currentMode = "study";
     let isCallActive = false;
     let recognition = null;
     let wakeLock = null;
-    window.currentUtterance = null; // Prevents mobile Chrome from killing the voice
+    window.currentUtterance = null;
 
     const STOP_PHRASES = ["stop", "turn off", "goodbye", "good bye", "bye", "sleep", "band karo", "shut down"];
     const btn = document.getElementById("box-btn");
     const statusEl = document.getElementById("status");
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    // Pre-load mobile voices
     window.speechSynthesis.getVoices();
     window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
 
@@ -50,7 +106,6 @@
         isCallActive = true;
         keepScreenAwake();
         fetch("/reset", { method: "POST" });
-        // Unlock mobile audio inside the direct button tap
         const unlock = new SpeechSynthesisUtterance("");
         window.speechSynthesis.speak(unlock);
         speakReply("I'm listening. What are we working on?");
@@ -80,7 +135,6 @@
         const spokenText = event.results[0][0].transcript.trim();
         const lower = spokenText.toLowerCase();
 
-        // Stop mic cleanly so Android releases the speaker channel
         try { recognition.stop(); } catch (e) {}
 
         if (STOP_PHRASES.some(phrase => lower === phrase || lower.includes(phrase))) {
@@ -100,7 +154,6 @@
           });
           const data = await res.json();
           if (isCallActive) {
-            // 300ms pause lets Android switch from mic mode back to speaker mode
             setTimeout(() => speakReply(data.reply), 300);
           }
         } catch (err) {
@@ -126,7 +179,6 @@
       window.speechSynthesis.cancel();
       if (!isGoodbye) setState("speaking", "SPEAKING", text);
 
-      // Small delay after cancel() so mobile Chrome doesn't swallow the new speech
       setTimeout(() => {
         const utterance = new SpeechSynthesisUtterance(text);
         window.currentUtterance = utterance;
@@ -155,3 +207,5 @@
       }, 100);
     }
   </script>
+</body>
+</html>
