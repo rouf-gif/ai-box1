@@ -3,8 +3,8 @@ import sqlite3
 import urllib.parse
 import requests
 import edge_tts
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from typing import Optional
 from google.genai import Client, types
@@ -15,7 +15,7 @@ client = Client()
 VOICE_MAP = {
     "English": "en-IN-NeerjaNeural",
     "Hindi": "hi-IN-SwaraNeural",
-    "Assamese": "bn-IN-TanishaaNeural",  # Shares script & reads Assamese clearly
+    "Assamese": "bn-IN-TanishaaNeural",
     "Bengali": "bn-IN-TanishaaNeural",
     "Tamil": "ta-IN-PallaviNeural",
     "Telugu": "te-IN-ShrutiNeural",
@@ -36,13 +36,16 @@ init_db()
 current_gps = {"lat": None, "lon": None}
 client_effects = {"action_label": None, "action_url": None, "timer_mins": None, "timer_label": None, "rain_sound": None}
 chat_history = []
+intercom_queue = []
+last_reply_mp3 = b""
 
+# --- ORCHESTRATOR TOOLS ---
 def get_live_weather(city: str = "") -> str:
     """Gets real-time weather temperature and wind. Uses GPS if city is empty."""
     try:
         lat, lon, label = current_gps["lat"], current_gps["lon"], "your location"
         if city:
-            geo = requests.get("https://nominatim.openstreetmap.org/search", params={"q": f"{city}, India", "format": "json", "limit": 1}, headers={"User-Agent": "IndiaAI/1.0"}, timeout=6).json()
+            geo = requests.get("https://nominatim.openstreetmap.org/search", params={"q": f"{city}, India", "format": "json", "limit": 1}, headers={"User-Agent": "HUKUM/1.0"}, timeout=6).json()
             if geo:
                 lat, lon, label = float(geo[0]["lat"]), float(geo[0]["lon"]), city
         if lat is None or lon is None:
@@ -58,7 +61,7 @@ def get_road_distance(destination: str) -> str:
         lat, lon = current_gps["lat"], current_gps["lon"]
         if lat is None or lon is None:
             return "GPS is off. Ask the user to enable location access."
-        geo = requests.get("https://nominatim.openstreetmap.org/search", params={"q": f"{destination}, India", "format": "json", "limit": 1}, headers={"User-Agent": "IndiaAI/1.0"}, timeout=6).json()
+        geo = requests.get("https://nominatim.openstreetmap.org/search", params={"q": f"{destination}, India", "format": "json", "limit": 1}, headers={"User-Agent": "HUKUM/1.0"}, timeout=6).json()
         if not geo:
             return f"Could not find {destination}."
         d_lat, d_lon = float(geo[0]["lat"]), float(geo[0]["lon"])
@@ -150,6 +153,7 @@ def launch_action(action_type: str, details: str) -> str:
     client_effects["action_url"] = url
     return f"Action button '{label}' is ready on screen."
 
+# --- MODELS ---
 class QueryModel(BaseModel):
     text: str
     mode: str = "all"
@@ -164,6 +168,25 @@ class CaregiverModel(BaseModel):
     emergency_contact: str = ""
     medicines: str = ""
 
+class IntercomMsg(BaseModel):
+    message: str
+    language: str = "English"
+
+# --- TTS HELPER ---
+async def make_audio_b64(text: str, language: str) -> Optional[str]:
+    try:
+        voice = VOICE_MAP.get(language, "en-IN-NeerjaNeural")
+        comm = edge_tts.Communicate(text, voice)
+        audio_bytes = bytearray()
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                audio_bytes.extend(chunk["data"])
+        return base64.b64encode(bytes(audio_bytes)).decode("utf-8")
+    except Exception as e:
+        print("TTS ERROR:", e)
+        return None
+
+# --- ROUTES ---
 @app.get("/")
 def serve_app():
     return FileResponse("index.html")
@@ -183,18 +206,64 @@ def save_caregiver(profile: CaregiverModel):
     conn.close()
     return {"status": "saved"}
 
-async def make_audio_b64(text: str, language: str) -> Optional[str]:
+@app.post("/intercom/send")
+async def send_intercom(item: IntercomMsg):
+    """Family member sends a message from the phone app to play on the H.U.K.U.M. Box."""
+    audio_b64 = await make_audio_b64(item.message, item.language)
+    if audio_b64:
+        intercom_queue.append(base64.b64decode(audio_b64))
+    return {"status": "queued"}
+
+@app.get("/intercom/poll")
+def poll_intercom():
+    """ESP32-S3 polls this every 5 seconds. Returns raw MP3 bytes if a message is waiting."""
+    if intercom_queue:
+        return Response(content=intercom_queue.pop(0), media_type="audio/mpeg")
+    return Response(status_code=204)
+
+@app.get("/last-reply.mp3")
+def get_last_reply():
+    """Streams the latest ESP32 AI reply MP3 for audio.connecttohost()."""
+    if last_reply_mp3:
+        return Response(content=last_reply_mp3, media_type="audio/mpeg")
+    return Response(status_code=204)
+
+@app.post("/ask-audio")
+async def ask_audio(request: Request, language: str = "Hindi"):
+    """Receives raw WAV audio from ESP32-S3, processes with Gemini, stores & returns MP3."""
+    global last_reply_mp3
     try:
-        voice = VOICE_MAP.get(language, "en-IN-NeerjaNeural")
-        comm = edge_tts.Communicate(text, voice)
-        audio_bytes = bytearray()
-        async for chunk in comm.stream():
-            if chunk["type"] == "audio":
-                audio_bytes.extend(chunk["data"])
-        return base64.b64encode(bytes(audio_bytes)).decode("utf-8")
+        wav_bytes = await request.body()
+        system_prompt = (
+            f"You are H.U.K.U.M., a warm, respectful India-first voice assistant for families and elders. "
+            f"Listen to the user's audio and reply strictly in {language} using its native script. "
+            "Keep replies under 3 short spoken sentences. NEVER use markdown or bullet points."
+        )
+        response = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=[
+                types.Part.from_bytes(data=wav_bytes, mime_type="audio/wav"),
+                "Respond naturally to the user's voice request."
+            ],
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                tools=[
+                    get_live_weather, record_khata, get_khata_summary,
+                    save_voice_note, get_voice_notes, save_reminder, get_reminders
+                ],
+                max_output_tokens=200,
+                temperature=0.5,
+            ),
+        )
+        reply = (response.text or "Ji, ho gaya.").strip()
+        audio_b64 = await make_audio_b64(reply, language)
+        if audio_b64:
+            last_reply_mp3 = base64.b64decode(audio_b64)
+            return Response(content=last_reply_mp3, media_type="audio/mpeg")
+        return Response(status_code=500)
     except Exception as e:
-        print("TTS ERROR:", e)
-        return None
+        print("ESP32 AUDIO ERROR:", e)
+        return Response(status_code=500)
 
 @app.post("/ask")
 async def ask_ai(q: QueryModel):
@@ -209,12 +278,12 @@ async def ask_ai(q: QueryModel):
         cg_context = f"User Profile: Name={cg[0]}, City={cg[1]}, Emergency={cg[2]}, Medicines={cg[3]}. " if cg else ""
 
         modes = {
-            "all": "You are an All-in-One India Voice AI Orchestrator for weather, GPS distance, Voice Khata, notes, reminders, timers, rain sounds, tickets, WhatsApp, hospitals, gov schemes, bank SMS, complaints, farming, recipes, and reading photos.",
-            "study": "You are a distraction-free Study Tutor, Oral Quiz Master, and Spoken English Coach.",
-            "kids": "You are a safe Kids Companion for bedtime stories and homework explanations.",
-            "scam": "You are an India Scam Shield. Say SAFE or SCAM first, then explain why simply.",
+            "all": "You are H.U.K.U.M., an All-in-One India Voice AI Orchestrator for families and elders. You help with live weather, GPS distance, Voice Khata, notes, medicine reminders, timers, rain sounds, tickets, WhatsApp, hospitals, gov schemes, bank SMS, complaints, farming, recipes, stories, and reading photos.",
+            "study": "You are H.U.K.U.M. in Study Mode: a distraction-free Study Tutor, Oral Quiz Master, and Spoken English Coach.",
+            "kids": "You are H.U.K.U.M. in Kids Safe Mode: tell fun bedtime stories and explain homework simply.",
+            "scam": "You are H.U.K.U.M. Scam Shield. Say SAFE or SCAM first, then explain why simply.",
             "translator": f"Translate directly into {q.language} (or English if they spoke {q.language}). Speak ONLY the translation.",
-            "resume": "You are a Voice-to-Resume helper. Ask 1 short question at a time and summarize at the end.",
+            "resume": "You are H.U.K.U.M. Voice-to-Resume helper. Ask 1 short question at a time and summarize at the end.",
         }
 
         system_prompt = (
